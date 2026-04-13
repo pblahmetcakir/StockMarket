@@ -1,0 +1,106 @@
+@code {
+    [Parameter]
+    public required List<TradeRecord> Trades { get; set; } = new();
+
+    [Parameter]
+    public required PriceTick PriceTick { get; set; }
+}
+
+<div class="card mt-2">
+    <div class="card-body">
+        <h5 class="card-title">Trade History</h5>
+        @if (Trades.Count == 0)
+        {
+            <div class="text-muted">No trades yet.</div>
+        }
+        else
+        {
+            <div class="mb-2">
+                <strong>Total: </strong>
+                <span class="@totalValueClass">@totalValue.ToPriceStr()</span>
+                -
+                <span class="@totalFeesClass">@totalFees.ToPriceStr()</span>
+                =
+                <span class="@finalSumClass">@finalSum.ToPriceStr()</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle">
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Side</th>
+                            <th>Qty</th>
+                            <th>Price</th>
+                            <th>Status</th>
+                            <th>Method</th>
+                            <th>Fees</th>
+                            <th>Realized</th>
+                            <th>P/L</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var trade in Trades)
+                        {
+                            var value = GetValue(trade);
+                            var valueClass = GetClass(value);
+                            <tr>
+                                <td>@trade.Time.ToLocalStr()</td>
+                                <td>@trade.Side</td>
+                                <td>@trade.Qty</td>
+                                <td>@trade.Price.ToPriceStr()</td>
+                                <td>@trade.Status</td>
+                                <td>@trade.Method</td>
+                                <td>@(trade.Fees == 0 ? "-" : trade.Fees.ToPriceStr())</td>
+                                <td>@(trade.Side == "SELL" && trade.Status == "Executed" ? trade.RealizedPnl.ToPriceStr() : "-")</td>
+                                <td class="@valueClass">@value.ToPriceStr()</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private double totalValue;
+    private double totalFees;
+    private double finalSum;
+    private string totalValueClass = "";
+    private string totalFeesClass = "";
+    private string finalSumClass = "";
+    private void RefreshSummaries()
+    {
+        totalValue = 0;
+        totalFees = 0;
+        finalSum = 0;
+
+        foreach (var tradeRecord in Trades)
+        {
+            totalValue += GetValue(tradeRecord);
+            totalFees += tradeRecord.Fees;
+        }
+        finalSum = totalValue - totalFees;
+
+        totalValueClass = GetClass(totalValue);
+        totalFeesClass = GetClass(totalFees * -1);
+        finalSumClass = GetClass(finalSum);
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        RefreshSummaries();
+        return Task.CompletedTask;
+    }
+
+    private double GetValue(TradeRecord tradeRecord)
+    {
+        return (tradeRecord.Side == "BUY"
+        ? (PriceTick.Price - tradeRecord.Price)
+        : (tradeRecord.Price - PriceTick.Price)) * tradeRecord.Qty;
+    }
+    private string GetClass(double value)
+    {
+        return value > 0 ? "text-success" : (value < 0 ? "text-danger" : "text-muted");
+    }
+}

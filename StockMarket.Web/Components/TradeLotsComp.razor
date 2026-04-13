@@ -1,0 +1,177 @@
+@inject HttpClient Http
+@inject ToastService Toasts
+
+@code {
+    [Parameter]
+    public required ClientDto ClientDto { get; set; }
+
+    [Parameter]
+    public required PriceTick PriceTick { get; set; }
+
+    [Parameter]
+    public required List<TradeRecord> Trades { get; set; }
+
+    [Parameter]
+    public required EventCallback OnAction { get; set; }
+}
+
+<div class="card mt-2">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center">
+            <h6 class="card-title m-0">Lots (@PriceTick.Symbol)</h6>
+            @if (Trades.Count > 0)
+            {
+                <div>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="lotsSellToggle" @bind="lotsSellMode" @bind:after="OnToggleChanged" />
+                        <label class="form-check-label" for="lotsSellToggle">Lots Sell</label>
+                    </div>
+                </div>
+            }
+        </div>
+
+        @if (Trades.Count == 0)
+        {
+            <div class="text-muted">No trades yet.</div>
+        }
+        else
+        {
+            <div class="table-responsive mt-2">
+                <table class="table table-sm align-middle">
+                    <thead>
+                        <tr>
+                            <th>Created</th>
+                            <th>Price</th>
+                            <th>Qty</th>
+                            <th>Remain</th>
+                            @if (lotsSellMode)
+                            {
+                                <th style="width: 110px;">Sell Qty</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var l in lots.OrderBy(l => l.CreatedUtc))
+                        {
+                            <tr>
+                                <td>@l.CreatedUtc.ToLocalStr()</td>
+                                <td>@l.Price.ToPriceStr()</td>
+                                <td>@l.Quantity</td>
+                                <td>@l.Remaining</td>
+                                @if (lotsSellMode)
+                                {
+                                    <td>
+                                        <input type="number" min="0" max="@l.Remaining" step="1" class="form-control form-control-sm"
+                                               value="@GetSpecificQty(l.Id)" @onchange="(e) => OnSpecificQtyChanged(l.Id, e)" />
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            @if (lotsSellMode)
+            {
+                <div class="d-flex justify-content-between align-items-center">
+                    <small class="@(selectedTotal > 0 ? (selectedTotal <= shares ? "text-success" : "text-danger") : "text-muted")">Selected: @selectedTotal</small>
+                    <button type="button" class="btn btn-outline-danger" @onclick="LotsSellAsync" disabled="@(selectedTotal <= 0 || selectedTotal > shares)">*SELL ALL*</button>
+                </div>
+            }
+        }
+    </div>
+
+</div>
+
+@code {
+    private List<LotDto> lots = [];
+    private bool lotsSellMode = false;
+    private Dictionary<string, int> specificLots = new();
+    private int selectedTotal => specificLots.Values.Sum();
+    private int shares;
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        lots = ClientDto.GetLots(PriceTick.Symbol);
+        shares = ClientDto.GetShares(PriceTick.Symbol);
+        return Task.CompletedTask;
+    }
+
+    private void OnToggleChanged()
+    {
+        if (!lotsSellMode)
+        {
+            // turning off -> reset selections
+            specificLots.Clear();
+        }
+    }
+
+    private int GetSpecificQty(string lotId)
+        => specificLots.TryGetValue(lotId, out var q) ? q : 0;
+
+    private void OnSpecificQtyChanged(string lotId, ChangeEventArgs e)
+    {
+        if (int.TryParse(e?.Value?.ToString(), out var v))
+        {
+            if (v <= 0) specificLots.Remove(lotId);
+            else specificLots[lotId] = v;
+        }
+        else
+        {
+            specificLots.Remove(lotId);
+        }
+        StateHasChanged();
+    }
+
+    private async Task LotsSellAsync()
+    {
+        if (selectedTotal <= 0)
+            return;
+
+        try
+        {
+            var req = new OrderRequest
+            {
+                Symbol = PriceTick.Symbol,
+                Quantity = selectedTotal,
+                BookingMethod = BookingMethod.Specific,
+                SpecificLots = new Dictionary<string, int>(specificLots)
+            };
+
+            var resp = await Http.PostAsJsonAsync("/api/orders/sell", req);
+            var result = await resp.Content.ReadFromJsonAsync<Result<OrderDetails>>();
+
+            if (result?.Success == true && result?.Data is not null)
+            {
+                var orderDetails = result.Data;
+                Toasts.Success("Lots sell executed");
+                Trades.Insert(0, new TradeRecord
+                {
+                    Time = DateTime.UtcNow,
+                    Side = "SELL",
+                    Qty = orderDetails.Quantity,
+                    Price = orderDetails.ExecutedPrice,
+                    Status = "Executed",
+                    Method = orderDetails.Method.ToString(),
+                    Fees = orderDetails.Fees,
+                    RealizedPnl = orderDetails.RealizedPnl
+                });
+            }
+            else
+            {
+                Toasts.Error(result?.Message ?? "Lots sell failed");
+            }
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error(ex.Message);
+        }
+
+        // Reset selections after attempt
+        specificLots.Clear();
+        lotsSellMode = false;
+
+        if (OnAction.HasDelegate)
+            await OnAction.InvokeAsync();
+    }
+}

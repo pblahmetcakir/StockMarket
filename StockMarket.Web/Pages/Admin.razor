@@ -1,0 +1,111 @@
+@page "/"
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@inject ToastService Toasts
+@inject SessionGuard Guard
+
+<div class="row">
+    <div class="col-8">
+        <div class="card">
+            <div class="card-body">
+                <h5 class="card-title">Admin</h5>
+
+                <div class="mb-3">
+                    <label class="form-label">Interval (ms)</label>
+                    <input type="number" min="@minSettings.IntervalMs" step="50" class="form-control" @bind="appSettings.IntervalMs" />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Generator</label>
+                    <select class="form-select" @bind="appSettings.GeneratorType">
+                        <option value="@GeneratorType.Deterministic">Deterministic</option>
+                        <option value="@GeneratorType.Nondeterministic">Nondeterministic</option>
+                    </select>
+                </div>
+
+                <div class="row g-2">
+                    <div class="col">
+                        <label class="form-label">Start Price</label>
+                        <input type="number" min="@minSettings.StartPrice" step="0.01" class="form-control" @bind="appSettings.StartPrice" />
+                    </div>
+                    <div class="col">
+                        <label class="form-label">Start Balance</label>
+                        <input type="number" min="@minSettings.StartBalance" step="100" class="form-control" @bind="appSettings.StartBalance" />
+                    </div>
+                    <div class="col">
+                        <label class="form-label">Fee Per Trade</label>
+                        <input type="number" min="@minSettings.FeePerTrade" step="0.01" class="form-control" @bind="appSettings.FeePerTrade" />
+                    </div>
+                    <div class="col">
+                        <label class="form-label">Fee Per Share</label>
+                        <input type="number" min="@minSettings.FeePerShare" step="0.01" class="form-control" @bind="appSettings.FeePerShare" />
+                    </div>
+                    <div class="col">
+                        <label class="form-label">Slippage (bps)</label>
+                        <input type="number" min="@minSettings.SlippageBps" step="0.1" class="form-control" @bind="appSettings.SlippageBps" />
+                    </div>
+                </div>
+
+                <div class="mt-4 d-flex gap-2">
+                    <div class="col">
+                        <button class="btn btn-warning" @onclick="ResetToDefault">Reset To Default</button>
+                    </div>
+                    <div class="col ms-auto text-end">
+                        <button class="btn btn-primary" @onclick="Proceed">Proceed</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        // If already in a trade session, force user to Trade page
+        if (Guard.InTradeSession)
+        {
+            Nav.NavigateTo("/trade");
+        }
+    }
+
+    private AppSettings defaultSettings = AppSettings.Default;
+    private AppSettings minSettings = AppSettings.Minimum;
+    private AppSettings appSettings = AppSettings.NewDefault();
+
+    private void ResetToDefault()
+    {
+        appSettings = AppSettings.NewDefault();
+    }
+
+    private async Task Proceed()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("TickerHub.invoke", SocketCommands.Stop);
+
+            var resp = await Http.PostAsJsonAsync("/api/admin/reset", appSettings);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var msg = await resp.Content.ReadAsStringAsync();
+                Toasts.Error($"Reset failed: {msg}");
+                return;
+            }
+
+            var result = await resp.Content.ReadFromJsonAsync<Result>();
+            Toasts.FromResult(result);
+
+            // Mark session and navigate to trade page
+            Guard.GateCanEnterTrade = true;
+            Guard.InTradeSession = true;
+
+            Nav.NavigateTo("/trade");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error($"Unable to apply settings: {ex.Message}");
+        }
+    }
+}
+

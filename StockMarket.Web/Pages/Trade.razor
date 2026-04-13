@@ -1,0 +1,93 @@
+@page "/trade"
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject ToastService Toasts
+@inject NavigationManager Nav
+@inject SessionGuard Guard
+
+<div class="row g-3">
+    <div class="col-12 col-lg-8">
+        <div class="row g-3">
+            <div class="col-12">
+                <TradeNavComp />
+            </div>
+            <div class="col-12">
+                <div class="row g-3">
+                    <div class="col-12 col-md-6">
+                        <TradeTickComp PriceTick="priceTick" />
+                        <TradeClientComp ClientDto="clientDto"
+                                         PriceTick="priceTick" />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <TradeControlsComp ClientDto="clientDto"
+                                           PriceTick="priceTick"
+                                           Trades="Trades"
+                                           OnAction="LoadClientAsync" />
+                    </div>
+                </div>
+            </div>
+            <div class="col-12">
+                <TradeHistoryComp Trades="Trades"
+                                  PriceTick="priceTick" />
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-4">
+        <TradeLotsComp ClientDto="clientDto"
+                       PriceTick="priceTick"
+                       Trades="Trades"
+                       OnAction="LoadClientAsync" />
+    </div>
+</div>
+
+@code {
+    private List<TradeRecord> Trades = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Guard: only allow entering Trade via Admin button
+        if (Guard.GateCanEnterTrade)
+        {
+            Guard.GateCanEnterTrade = false; // consume gate
+            Guard.InTradeSession = true;
+        }
+        else if (!Guard.InTradeSession)
+        {
+            Nav.NavigateTo("/");
+            return;
+        }
+
+        await LoadClientAsync();
+    }
+
+    private DotNetObjectReference<Trade>? _selfRef;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _selfRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("TickerHub.init", _selfRef);
+        }
+    }
+
+    private PriceTick priceTick = PriceTick.Default;
+    [JSInvokable]
+    public void OnTickReceived(PriceTick priceTick)
+    {
+        this.priceTick = priceTick;
+        StateHasChanged();
+    }
+
+    private ClientDto? clientDto;
+    private async Task LoadClientAsync()
+    {
+        var result = await Http.GetFromJsonAsync<Result<ClientDto>>("/api/client");
+        Toasts.FromResultFailure(result);
+
+        if (result is not null && result.Success)
+        {
+            clientDto = result.Data;
+        }
+    }
+}

@@ -1,0 +1,17 @@
+@inject HttpClient Http
+@inject ToastService Toasts
+
+@code {
+    [Parameter]
+    public required PriceTick PriceTick { get; set; }
+}
+
+<div class="card mt-2">
+    <div class="card-body">
+        <h5 class="card-title">@PriceTick.Symbol Price</h5>
+        <div class="mb-2">
+            <div class="display-6">@PriceTick.Price.ToPriceStr()</div>
+            <small class="text-muted">Tick #@PriceTick.Index &ndash; @PriceTick.Utc.ToLocalTime()</small>
+        </div>
+    </div>
+</div>

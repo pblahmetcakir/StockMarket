@@ -1,0 +1,170 @@
+@inject HttpClient Http
+@inject ToastService Toasts
+
+@code {
+    [Parameter]
+    public required ClientDto ClientDto { get; set; }
+
+    [Parameter]
+    public required PriceTick PriceTick { get; set; }
+
+    [Parameter]
+    public required List<TradeRecord> Trades { get; set; } = new();
+
+    [Parameter]
+    public required EventCallback OnAction { get; set; }
+}
+
+<div class="card mt-2">
+    <div class="card-body">
+        <h5 class="card-title">Trade</h5>
+        <div class="mb-2">
+            <div class="row g-2">
+                <div class="col">
+                    <label class="form-label">Quantity</label>
+                    <input type="number" min="1" step="1" class="form-control" @bind="qty" />
+                </div>
+            </div>
+            <div class="mt-3 d-flex gap-2">
+                <button type="button" class="btn btn-outline-success" @onclick="BuyAsync" disabled="@(!CanBuy)">Buy</button>
+                <button type="button" class="btn btn-outline-danger" @onclick="(() => SellAsync(BookingMethod.FIFO))" disabled="@(!CanSell)">Sell FIFO</button>
+                <button type="button" class="btn btn-outline-danger" @onclick="(() => SellAsync(BookingMethod.LIFO))" disabled="@(!CanSell)">Sell LIFO</button>
+            </div>
+        </div>
+        <div class="mb-2">
+            <small class="text-muted">Notional @qty &times; @PriceTick.Price.ToPriceStr() = <strong>@((qty * PriceTick.Price).ToPriceStr())</strong></small>
+        </div>
+        @foreach (var lastSuccessText in lastSuccessTexts)
+        {
+            <div class="text-success small mt-1">@lastSuccessText</div>
+        }
+    </div>
+</div>
+
+@code {
+    private int qty = 1;
+
+    protected override void OnInitialized()
+    {
+        Trades.Clear();
+        lastSuccessTexts.Clear();
+    }
+
+    private bool CanBuy => qty > 0 && PriceTick.Price > 0 && (ClientDto?.Balance ?? 0) >= (qty * PriceTick.Price);
+    private async Task BuyAsync()
+    {
+        if (!CanBuy)
+            return;
+
+        var req = new OrderRequest { Symbol = PriceTick.Symbol, Quantity = qty };
+        var resp = await Http.PostAsJsonAsync("/api/orders/buy", req);
+        var result = await resp.Content.ReadFromJsonAsync<Result<OrderDetails>>();
+
+        if (result?.Success == true && result?.Data is not null)
+        {
+            var orderDetails = result.Data;
+
+            GenerateSuccessTexts(orderDetails);
+            Toasts.Success("Buy executed");
+            Trades.Insert(0, new TradeRecord
+            {
+                Time = DateTime.UtcNow,
+                Side = "BUY",
+                Qty = orderDetails.Quantity,
+                Price = orderDetails.ExecutedPrice,
+                Status = "Executed",
+                Method = orderDetails.Method.ToString(),
+                Fees = orderDetails.Fees,
+                RealizedPnl = 0
+            });
+        }
+        else
+        {
+            Toasts.Error(result?.Message ?? "Buy failed");
+            Trades.Insert(0, new TradeRecord
+            {
+                Time = DateTime.UtcNow,
+                Side = "BUY",
+                Qty = qty,
+                Price = PriceTick.Price,
+                Status = "Failed"
+            });
+        }
+
+        await InvokeAction();
+    }
+
+    private bool CanSell => qty > 0 && shares >= qty;
+    private async Task SellAsync(BookingMethod method)
+    {
+        if (!CanSell)
+            return;
+
+        var req = new OrderRequest { Symbol = PriceTick.Symbol, Quantity = qty, BookingMethod = method };
+        var resp = await Http.PostAsJsonAsync("/api/orders/sell", req);
+        var result = await resp.Content.ReadFromJsonAsync<Result<OrderDetails>>();
+
+        if (result?.Success == true && result?.Data is not null)
+        {
+            var orderDetails = result.Data;
+
+            GenerateSuccessTexts(orderDetails);
+            Toasts.Success("Sell executed");
+            Trades.Insert(0, new TradeRecord
+            {
+                Time = DateTime.UtcNow,
+                Side = "SELL",
+                Qty = orderDetails.Quantity,
+                Price = orderDetails.ExecutedPrice,
+                Status = "Executed",
+                Method = orderDetails.Method.ToString(),
+                Fees = orderDetails.Fees,
+                RealizedPnl = orderDetails.RealizedPnl
+            });
+        }
+        else
+        {
+            Toasts.Error(result?.Message ?? "Sell failed");
+            Trades.Insert(0, new TradeRecord
+            {
+                Time = DateTime.UtcNow,
+                Side = "SELL",
+                Qty = qty,
+                Price = PriceTick.Price,
+                Status = "Failed"
+            });
+        }
+
+        await InvokeAction();
+    }
+
+    private async Task InvokeAction()
+    {
+        if (OnAction.HasDelegate)
+            await OnAction.InvokeAsync();
+    }
+
+    private List<string> lastSuccessTexts = new();
+    private void GenerateSuccessTexts(OrderDetails orderDetails)
+    {
+        lastSuccessTexts.Clear();
+
+        var side = orderDetails.Side;
+        var methodStr = side == "SELL" ? $", {orderDetails.Method}" : string.Empty;
+        var feesStr = orderDetails.Fees > 0 ? $", Fees: {orderDetails.Fees.ToPriceStr()}" : string.Empty;
+        var slpStr = orderDetails.SlippagePerShare != 0 ? $", Slippage/Share: {orderDetails.SlippagePerShare.ToPriceStr()}" : string.Empty;
+        var realizedStr = side == "SELL" ? $", Realized: {orderDetails.RealizedPnl.ToPriceStr()}" : string.Empty;
+
+        lastSuccessTexts.Add($"Executed {orderDetails.Quantity} {PriceTick.Symbol} @ {orderDetails.ExecutedPrice.ToPriceStr()}");
+        lastSuccessTexts.Add($"Base {orderDetails.BasePrice.ToPriceStr()}{slpStr}{methodStr}");
+        lastSuccessTexts.Add($"Total: {orderDetails.TotalCost.ToPriceStr()}{feesStr}, New cash: {orderDetails.NewCashBalance.ToPriceStr()}{realizedStr}");
+    }
+
+    private int shares;
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        shares = ClientDto.GetShares(PriceTick.Symbol);
+        return Task.CompletedTask;
+    }
+
+}

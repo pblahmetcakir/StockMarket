@@ -1,0 +1,40 @@
+@code {
+    [Parameter]
+    public required ClientDto ClientDto { get; set; }
+
+    [Parameter]
+    public required PriceTick PriceTick { get; set; }
+}
+
+<div class="card mt-2">
+    <div class="card-body">
+        <h5 class="card-title">Client</h5>
+        <div class="row">
+            <div class="col">Cash</div>
+            <div class="col-auto">@ClientDto?.Balance.ToPriceStr()</div>
+        </div>
+        <div class="row">
+            <div class="col">Shares (@PriceTick.Symbol)</div>
+            <div class="col-auto">@shares</div>
+        </div>
+        <div class="row">
+            <div class="col">Position Value</div>
+            <div class="col-auto">@((shares * PriceTick.Price).ToPriceStr())</div>
+        </div>
+        <div class="row">
+            <div class="col">Total Equity</div>
+            <div class="col-auto">@($"{((ClientDto?.Balance ?? 0) + (shares * PriceTick.Price)).ToPriceStr()}")</div>
+        </div>
+    </div>
+</div>
+
+@code {
+
+    private int shares;
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        shares = ClientDto.GetShares(PriceTick.Symbol);
+        return Task.CompletedTask;
+    }
+}

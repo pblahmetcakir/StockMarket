@@ -1,0 +1,81 @@
+@inject IJSRuntime JS
+@inject ToastService Toasts
+@inject NavigationManager Nav
+@inject SessionGuard Guard
+
+<div class="card mt-2">
+    <div class="card-body">
+        <button class="btn btn-outline-warning" @onclick="GoBack">Back</button>
+        <button class="btn btn-outline-primary" @onclick="ToggleStartStop">@ToggleBtnText</button>
+    </div>
+</div>
+
+@code {
+    private TickerStatus Status = TickerStatus.Stopped;
+    private string ToggleBtnText => Status == TickerStatus.Running ? "Stop" : "Start";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                var tickerState = await JS.InvokeAsync<TickerState>("TickerHub.invokeReturn", SocketCommands.GetState);
+                if (tickerState is not null)
+                    Status = tickerState.Status;
+            }
+            catch (Exception ex)
+            {
+                Toasts.Error(ex.Message);
+            }
+        }
+    }
+
+    private async Task ToggleStartStop()
+    {
+        try
+        {
+            if (Status == TickerStatus.Running)
+            {
+                await InvokeVoid(SocketCommands.Stop);
+                Status = TickerStatus.Stopped;
+                Toasts.Info("Ticker stopped");
+            }
+            else
+            {
+                await InvokeVoid(SocketCommands.Start);
+                Status = TickerStatus.Running;
+                Toasts.Success("Ticker started");
+            }
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error($"Toggle failed: {ex.Message}");
+        }
+    }
+
+    private async Task GoBack()
+    {
+        try
+        {
+            if (Status == TickerStatus.Running)
+            {
+                await InvokeVoid(SocketCommands.Stop);
+                Status = TickerStatus.Stopped;
+            }
+
+            // Leave trade session and go back to admin
+            Guard.InTradeSession = false;
+            Nav.NavigateTo("/");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error($"Reset failed: {ex.Message}");
+        }
+    }
+
+    private ValueTask InvokeVoid(string command)
+    {
+        return JS.InvokeVoidAsync("TickerHub.invoke", command);
+    }
+}

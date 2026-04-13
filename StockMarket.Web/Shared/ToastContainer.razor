@@ -1,0 +1,55 @@
+@using StockMarket.Types.UI
+@inject ToastService Toasts
+@implements IDisposable
+
+<div style="position:fixed; top:1rem; right:1rem; z-index:2000; min-width: 260px;">
+  @foreach (var t in _toasts)
+  {
+    var css = t.Level switch
+    {
+      ToastLevel.Success => "alert alert-success",
+      ToastLevel.Error => "alert alert-danger",
+      ToastLevel.Warning => "alert alert-warning",
+      _ => "alert alert-info"
+    };
+    <div class="@css" role="alert" style="box-shadow:0 0.5rem 1rem rgba(0,0,0,.15);">
+      @t.Message
+    </div>
+  }
+  
+</div>
+
+@code {
+  private readonly List<ToastMessage> _toasts = new();
+
+  protected override void OnInitialized()
+  {
+    Toasts.OnShow += HandleShow;
+  }
+
+  private async void HandleShow(ToastMessage msg)
+  {
+    await InvokeAsync(() =>
+    {
+      _toasts.Add(msg);
+      StateHasChanged();
+    });
+
+    try
+    {
+      await Task.Delay(msg.Duration);
+    }
+    catch { }
+
+    await InvokeAsync(() =>
+    {
+      _toasts.Remove(msg);
+      StateHasChanged();
+    });
+  }
+
+  public void Dispose()
+  {
+    Toasts.OnShow -= HandleShow;
+  }
+}
